@@ -1,0 +1,90 @@
+# Authentik as a native OIDC provider, plus Postgres.
+# Tags and the Postgres digest are the versions I run. Pin to what you've tested, never :latest.
+# Secrets are files outside this repo, mounted through Docker secrets.
+name: authentik-oidc
+
+x-auth-environment: &auth-environment
+  AUTHENTIK_POSTGRESQL__HOST: postgresql
+  AUTHENTIK_POSTGRESQL__NAME: authentik
+  AUTHENTIK_POSTGRESQL__USER: authentik
+  AUTHENTIK_POSTGRESQL__PASSWORD: file:///run/secrets/postgres_password
+  AUTHENTIK_SECRET_KEY: file:///run/secrets/authentik_secret_key
+  AUTHENTIK_WEB__BASE_URL: ${AUTHENTIK_WEB_BASE_URL:-https://auth.example.com}
+  AUTHENTIK_LISTEN__TRUSTED_PROXY_CIDRS: "${NPM_DIRECT_SOURCE_CIDRS:?set the reverse-proxy CIDR}"
+  AUTHENTIK_OUTPOSTS__DISCOVER: "false"
+  AUTHENTIK_ERROR_REPORTING__ENABLED: "false"
+
+services:
+  postgresql:
+    image: docker.io/library/postgres:16-alpine@sha256:aa6cb33cf4c19c765cefcf48d96176258800870a9a1e930ad126200f9d825139
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: authentik
+      POSTGRES_USER: authentik
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - type: bind
+        source: "${IDENTITY_STATE_ROOT:?set the state folder}/pgdata"
+        target: /var/lib/postgresql/data
+        bind: {create_host_path: false}
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 5
+    networks: [database]
+
+  server:
+    image: ghcr.io/goauthentik/server:2026.8.7
+    command: server
+    restart: unless-stopped
+    shm_size: 512mb
+    depends_on:
+      postgresql: {condition: service_healthy}
+    environment: *auth-environment
+    secrets: [postgres_password, authentik_secret_key]
+    ports:
+      - "${IDENTITY_BIND_IP:?set the host address}:9000:9000"
+    volumes:
+      - type: bind
+        source: "${IDENTITY_STATE_ROOT:?set the state folder}/data"
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${IDENTITY_STATE_ROOT:?set the state folder}/custom-templates"
+        target: /templates
+        bind: {create_host_path: false}
+    networks: [database, egress]
+
+  worker:
+    image: ghcr.io/goauthentik/server:2026.8.7
+    command: worker
+    restart: unless-stopped
+    shm_size: 512mb
+    user: root
+    depends_on:
+      postgresql: {condition: service_healthy}
+    environment: *auth-environment
+    secrets: [postgres_password, authentik_secret_key]
+    volumes:
+      - type: bind
+        source: "${IDENTITY_STATE_ROOT:?set the state folder}/data"
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${IDENTITY_STATE_ROOT:?set the state folder}/custom-templates"
+        target: /templates
+        bind: {create_host_path: false}
+    networks: [database, egress]
+
+networks:
+  database: {internal: true}
+  egress: {}
+
+secrets:
+  postgres_password:
+    file: "${AUTHENTIK_DB_PASSWORD_PATH:?set the password file path}"
+  authentik_secret_key:
+    file: "${AUTHENTIK_KEY_PATH:?set the key file path}"

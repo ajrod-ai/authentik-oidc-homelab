@@ -1,0 +1,29 @@
+# Secrets and local state never go in this repo
+.env
+.env.*
+!.env.example
+
+# Authentik / Postgres state (lives on the host under IDENTITY_STATE_ROOT)
+pgdata/
+data/
+custom-templates/
+appdata/
+*.sql
+*.sql.gz
+*.dump
+*.bak
+
+# Key material
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+*_rsa
+*_ed25519
+
+# Editor / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
